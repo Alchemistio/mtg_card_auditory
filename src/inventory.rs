@@ -1306,6 +1306,59 @@ fn zip64_extra_field_is_valid(
     found_zip64
 }
 
+fn zip64_sizes_from_extra(
+    extra: &[u8],
+    uncompressed_size_is_zip64: bool,
+    compressed_size_is_zip64: bool,
+    local_offset_is_zip64: bool,
+) -> Option<(Option<u64>, Option<u64>)> {
+    let mut cursor = 0_usize;
+    let mut sizes = None;
+    while cursor < extra.len() {
+        let header_end = cursor.checked_add(4)?;
+        if header_end > extra.len() {
+            return None;
+        }
+        let field_id = u16::from_le_bytes([extra[cursor], extra[cursor + 1]]);
+        let field_len = u16::from_le_bytes([extra[cursor + 2], extra[cursor + 3]]) as usize;
+        let field_end = header_end.checked_add(field_len)?;
+        if field_end > extra.len() {
+            return None;
+        }
+        if field_id == 0x0001 {
+            if sizes.is_some() {
+                return None;
+            }
+            let expected_len = 8_usize.checked_mul(
+                usize::from(uncompressed_size_is_zip64)
+                    + usize::from(compressed_size_is_zip64)
+                    + usize::from(local_offset_is_zip64),
+            )?;
+            if field_len != expected_len {
+                return None;
+            }
+            let mut value_offset = header_end;
+            let uncompressed = if uncompressed_size_is_zip64 {
+                let end = value_offset.checked_add(8)?;
+                let value = u64::from_le_bytes(extra.get(value_offset..end)?.try_into().ok()?);
+                value_offset = end;
+                Some(value)
+            } else {
+                None
+            };
+            let compressed = if compressed_size_is_zip64 {
+                let end = value_offset.checked_add(8)?;
+                Some(u64::from_le_bytes(extra.get(value_offset..end)?.try_into().ok()?))
+            } else {
+                None
+            };
+            sizes = Some((uncompressed, compressed));
+        }
+        cursor = field_end;
+    }
+    sizes
+}
+
 fn zip64_local_header_offset_from_extra(
     extra: &[u8],
     uncompressed_size_is_zip64: bool,
@@ -1508,6 +1561,56 @@ fn zip_local_header_matches_central_entry<R: Read + Seek>(
     {
         return false;
     }
+
+    // Lorsque l'en-tête local utilise les sentinelles ZIP64, ses tailles
+    // étendues doivent être présentes, dans l'ordre spécifié, et cohérentes
+    // avec les tailles centrales résolues. Les tailles ordinaires incohérentes
+    // restent laissées au lecteur ZIP pour ses diagnostics read-error/size-mismatch.
+    let local_uncompressed_is_zip64 = local[22..26] == u32::MAX.to_le_bytes();
+    let local_compressed_is_zip64 = local[18..22] == u32::MAX.to_le_bytes();
+    if local_uncompressed_is_zip64 || local_compressed_is_zip64 {
+        let Some((local_uncompressed, local_compressed)) = zip64_sizes_from_extra(
+            &local_extra,
+            local_uncompressed_is_zip64,
+            local_compressed_is_zip64,
+            false,
+        ) else {
+            return false;
+        };
+        let central_uncompressed_is_zip64 = central_header[24..28] == u32::MAX.to_le_bytes();
+        let central_compressed_is_zip64 = central_header[20..24] == u32::MAX.to_le_bytes();
+        let central_offset_is_zip64 = central_header[42..46] == u32::MAX.to_le_bytes();
+        let (central_uncompressed, central_compressed) =
+            if central_uncompressed_is_zip64 || central_compressed_is_zip64 {
+                let Some(values) = zip64_sizes_from_extra(
+                    central_extra,
+                    central_uncompressed_is_zip64,
+                    central_compressed_is_zip64,
+                    central_offset_is_zip64,
+                ) else {
+                    return false;
+                };
+                values
+            } else {
+                (None, None)
+            };
+        let central_uncompressed = central_uncompressed.unwrap_or_else(|| {
+            u64::from(u32::from_le_bytes(
+                central_header[24..28].try_into().expect("fixed ZIP header"),
+            ))
+        });
+        let central_compressed = central_compressed.unwrap_or_else(|| {
+            u64::from(u32::from_le_bytes(
+                central_header[20..24].try_into().expect("fixed ZIP header"),
+            ))
+        });
+        if local_uncompressed.is_some_and(|value| value != central_uncompressed)
+            || local_compressed.is_some_and(|value| value != central_compressed)
+        {
+            return false;
+        }
+    }
+
     match (
         zip_unicode_path_extra(central_extra, central_name),
         zip_unicode_path_extra(&local_extra, &local_name),
@@ -3961,6 +4064,74 @@ mod zip_central_directory_validation_tests {
     }
 
     #[test]
+    fn accepts_matching_local_zip64_sizes_and_rejects_mismatches() {
+        let mut bytes = single_entry_zip();
+        let local_name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
+        assert_eq!(u16::from_le_bytes([bytes[28], bytes[29]]), 0);
+        let uncompressed = u32::from_le_bytes(bytes[22..26].try_into().unwrap());
+        let compressed = u32::from_le_bytes(bytes[18..22].try_into().unwrap());
+        let extra_position = 30 + local_name_len;
+        let mut extra = vec![0x01, 0x00, 16, 0x00];
+        extra.extend_from_slice(&u64::from(uncompressed).to_le_bytes());
+        extra.extend_from_slice(&u64::from(compressed).to_le_bytes());
+        bytes.splice(extra_position..extra_position, extra);
+        bytes[18..22].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[22..26].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[28..30].copy_from_slice(&20_u16.to_le_bytes());
+
+        let eocd = eocd_offset(&bytes);
+        let directory_offset =
+            u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap());
+        bytes[eocd + 16..eocd + 20]
+            .copy_from_slice(&(directory_offset + 20).to_le_bytes());
+        assert_eq!(
+            zip_central_directory_entry_count(&mut Cursor::new(bytes.clone())),
+            Some(1)
+        );
+
+        bytes[extra_position + 4..extra_position + 12]
+            .copy_from_slice(&u64::from(uncompressed + 1).to_le_bytes());
+        assert_eq!(
+            zip_central_directory_entry_count(&mut Cursor::new(bytes)),
+            None
+        );
+    }
+
+    #[test]
+    fn accepts_sfx_archive_with_zip64_local_header_offset() {
+        let mut bytes = single_entry_zip();
+        let central_header = bytes
+            .windows(4)
+            .position(|window| window == b"PK\\x01\\x02")
+            .expect("central directory header");
+        let name_len =
+            u16::from_le_bytes([bytes[central_header + 28], bytes[central_header + 29]]) as usize;
+        let extra_position = central_header + 46 + name_len;
+        let local_offset = u32::from_le_bytes(
+            bytes[central_header + 42..central_header + 46]
+                .try_into()
+                .unwrap(),
+        );
+        let mut extra = vec![0x01, 0x00, 8, 0x00];
+        extra.extend_from_slice(&u64::from(local_offset).to_le_bytes());
+        bytes.splice(extra_position..extra_position, extra);
+        bytes[central_header + 30..central_header + 32].copy_from_slice(&12_u16.to_le_bytes());
+        bytes[central_header + 42..central_header + 46]
+            .copy_from_slice(&u32::MAX.to_le_bytes());
+        let eocd = eocd_offset(&bytes);
+        let directory_size =
+            u32::from_le_bytes(bytes[eocd + 12..eocd + 16].try_into().unwrap());
+        bytes[eocd + 12..eocd + 16].copy_from_slice(&(directory_size + 12).to_le_bytes());
+
+        let mut prefixed = b"MZ\\x90\\0SFX-STUB\\0\\x01\\x02".to_vec();
+        prefixed.extend_from_slice(&bytes);
+        assert_eq!(
+            zip_central_directory_entry_count(&mut Cursor::new(prefixed)),
+            Some(1)
+        );
+    }
+
+    #[test]
     fn accepts_zip64_central_directory_entry_with_size_sentinels() {
         let mut bytes = single_entry_zip();
 
@@ -4021,6 +4192,54 @@ mod zip_central_directory_validation_tests {
         assert_eq!(
             zip_central_directory_entry_count(&mut Cursor::new(bytes)),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn reads_zip64_sizes_for_each_independent_sentinel_combination() {
+        let uncompressed = 0x1_0000_0001_u64;
+        let compressed = 0x2_0000_0002_u64;
+        for (uncompressed_sentinel, compressed_sentinel) in
+            [(true, false), (false, true), (true, true)]
+        {
+            let mut extra = vec![0x01, 0x00];
+            let length = 8 * (usize::from(uncompressed_sentinel)
+                + usize::from(compressed_sentinel));
+            extra.extend_from_slice(&(length as u16).to_le_bytes());
+            if uncompressed_sentinel {
+                extra.extend_from_slice(&uncompressed.to_le_bytes());
+            }
+            if compressed_sentinel {
+                extra.extend_from_slice(&compressed.to_le_bytes());
+            }
+            assert_eq!(
+                zip64_sizes_from_extra(&extra, uncompressed_sentinel, compressed_sentinel, false),
+                Some((
+                    uncompressed_sentinel.then_some(uncompressed),
+                    compressed_sentinel.then_some(compressed),
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_zip64_size_extra_with_wrong_length_or_duplicate() {
+        let mut valid = vec![0x01, 0x00, 16, 0x00];
+        valid.extend_from_slice(&22_u64.to_le_bytes());
+        valid.extend_from_slice(&11_u64.to_le_bytes());
+        assert_eq!(
+            zip64_sizes_from_extra(&valid, true, true, false),
+            Some((Some(22), Some(11)))
+        );
+        assert_eq!(
+            zip64_sizes_from_extra(&valid[..valid.len() - 1], true, true, false),
+            None
+        );
+        let mut duplicate = valid.clone();
+        duplicate.extend_from_slice(&valid);
+        assert_eq!(
+            zip64_sizes_from_extra(&duplicate, true, true, false),
+            None
         );
     }
 

@@ -379,3 +379,13 @@ Conséquence de sécurité : ne pas se reposer sur `name_raw()` pour auditer str
 - Critère d'acceptation : tests unitaires ciblés démontrant chaque combinaison valide et invalide, puis formatage, Clippy, tests Unix/Windows et build Release Windows verts sur le même HEAD.
 - Après cette tranche : balayage transversal à refaire, avec priorité secondaire aux dimensions raster extrêmes sur plusieurs codecs réellement activés, puis filtres/staging des rapports et packaging autonome.
 - Avancement global maintenu à **46 %** : la tranche actuelle renforce la couverture ZIP, sans fermer à elle seule un domaine complet.
+
+### Cycle de travail — ZIP64 par entrée (28 novembre 2026)
+
+- [x] CI du commit précédent `48af3eb44351841c98fa687ab9d1438a14a5c0c8` terminée : Unix run `46125395762` et Windows run `46125395710` tous deux réussis ; formatage, Clippy, tests, build Release Windows et upload réussis.
+- [x] Ajouter la lecture structurée des tailles 64 bits dans l'ordre conditionnel décompressé/compressé, en sautant l'offset lorsqu'il est présent ; tests directs avec valeurs supérieures à `u32::MAX` pour les trois combinaisons de sentinelles de tailles.
+- [x] Vérifier les tailles locales ZIP64 contre les valeurs centrales résolues lorsque l'en-tête local utilise les sentinelles ; les tailles ordinaires incohérentes restent dans le chemin de diagnostic existant du lecteur ZIP.
+- [x] Ajouter des fixtures d'acceptation/rejet pour longueurs invalides, champ dupliqué, divergence de taille locale et SFX combiné à offset ZIP64.
+- [ ] Validation complète Unix/Windows du commit courant ; ne pas engager de nouvelle tranche avant les deux conclusions CI.
+- Prochaine file après validation : balayage transversal et tâche indépendante de couverture raster (hauteur excessive, dimensions nulles, débordements d'aire et codecs actifs), puis filtres/staging des rapports et packaging autonome.
+- Avancement global conservé à **46 %** jusqu'à la clôture CI et au balayage transversal.
