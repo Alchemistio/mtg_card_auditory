@@ -389,3 +389,8 @@ Conséquence de sécurité : ne pas se reposer sur `name_raw()` pour auditer str
 - [ ] Validation complète Unix/Windows du commit courant ; ne pas engager de nouvelle tranche avant les deux conclusions CI.
 - Prochaine file après validation : balayage transversal et tâche indépendante de couverture raster (hauteur excessive, dimensions nulles, débordements d'aire et codecs actifs), puis filtres/staging des rapports et packaging autonome.
 - Avancement global conservé à **46 %** jusqu'à la clôture CI et au balayage transversal.
+
+#### Résultat CI du commit `d9482bd`
+
+- Unix run `46128476136` et Windows run `46128476474` : échec limité à `cargo fmt --all -- --check`. Clippy/tests et build Release n'ont pas été exécutés.
+- Les logs des deux plateformes demandent les mêmes replis de lignes dans le helper de lecture ZIP64 et les nouvelles fixtures. Correctif rustfmt préparé ; aucun défaut de compilation ou de test n'a encore été établi.

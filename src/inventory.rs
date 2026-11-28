@@ -1348,7 +1348,9 @@ fn zip64_sizes_from_extra(
             };
             let compressed = if compressed_size_is_zip64 {
                 let end = value_offset.checked_add(8)?;
-                Some(u64::from_le_bytes(extra.get(value_offset..end)?.try_into().ok()?))
+                Some(u64::from_le_bytes(
+                    extra.get(value_offset..end)?.try_into().ok()?,
+                ))
             } else {
                 None
             };
@@ -4080,10 +4082,8 @@ mod zip_central_directory_validation_tests {
         bytes[28..30].copy_from_slice(&20_u16.to_le_bytes());
 
         let eocd = eocd_offset(&bytes);
-        let directory_offset =
-            u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap());
-        bytes[eocd + 16..eocd + 20]
-            .copy_from_slice(&(directory_offset + 20).to_le_bytes());
+        let directory_offset = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap());
+        bytes[eocd + 16..eocd + 20].copy_from_slice(&(directory_offset + 20).to_le_bytes());
         assert_eq!(
             zip_central_directory_entry_count(&mut Cursor::new(bytes.clone())),
             Some(1)
@@ -4116,11 +4116,9 @@ mod zip_central_directory_validation_tests {
         extra.extend_from_slice(&u64::from(local_offset).to_le_bytes());
         bytes.splice(extra_position..extra_position, extra);
         bytes[central_header + 30..central_header + 32].copy_from_slice(&12_u16.to_le_bytes());
-        bytes[central_header + 42..central_header + 46]
-            .copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[central_header + 42..central_header + 46].copy_from_slice(&u32::MAX.to_le_bytes());
         let eocd = eocd_offset(&bytes);
-        let directory_size =
-            u32::from_le_bytes(bytes[eocd + 12..eocd + 16].try_into().unwrap());
+        let directory_size = u32::from_le_bytes(bytes[eocd + 12..eocd + 16].try_into().unwrap());
         bytes[eocd + 12..eocd + 16].copy_from_slice(&(directory_size + 12).to_le_bytes());
 
         let mut prefixed = b"MZ\\x90\\0SFX-STUB\\0\\x01\\x02".to_vec();
@@ -4203,8 +4201,8 @@ mod zip_central_directory_validation_tests {
             [(true, false), (false, true), (true, true)]
         {
             let mut extra = vec![0x01, 0x00];
-            let length = 8 * (usize::from(uncompressed_sentinel)
-                + usize::from(compressed_sentinel));
+            let length =
+                8 * (usize::from(uncompressed_sentinel) + usize::from(compressed_sentinel));
             extra.extend_from_slice(&(length as u16).to_le_bytes());
             if uncompressed_sentinel {
                 extra.extend_from_slice(&uncompressed.to_le_bytes());
@@ -4237,10 +4235,7 @@ mod zip_central_directory_validation_tests {
         );
         let mut duplicate = valid.clone();
         duplicate.extend_from_slice(&valid);
-        assert_eq!(
-            zip64_sizes_from_extra(&duplicate, true, true, false),
-            None
-        );
+        assert_eq!(zip64_sizes_from_extra(&duplicate, true, true, false), None);
     }
 
     #[test]
