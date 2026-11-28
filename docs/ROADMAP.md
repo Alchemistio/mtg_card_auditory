@@ -369,3 +369,13 @@ La source taguée `v2.6.1` de `zip-rs/zip2` confirme les méthodes publiques `Zi
 Conséquence de sécurité : ne pas se reposer sur `name_raw()` pour auditer strictement EFS ou conserver le filename central original. La prochaine implémentation doit analyser les champs filename et extra depuis les octets de la table centrale et de l'en-tête local, vérifier strictement la version 1, le CRC32 et l'UTF-8 de `0x7075`, puis comparer les représentations. La bibliothèque masque actuellement les erreurs UTF-8 EFS via remplacement lossy ; ce comportement doit être contourné ou détecté par notre parseur brut.
 
 - CI du commit `cf30941` : Unix et Windows ont toutes deux échoué uniquement à `cargo fmt --all -- --check` ; Clippy/tests/build n'ont pas été exécutés. Le correctif suivant applique exactement les replis de formatage demandés par rustfmt.
+
+### Cycle de travail et file d'attente — 28 novembre 2026
+
+- [x] Tâche clôturée : validation stricte des noms ZIP dans les en-têtes locaux/centraux, encodage EFS/UTF-8, fallback CP437 et cohérence de l'extra field Unicode Path `0x7075` (version, CRC32, UTF-8 et comparaison local/central).
+- [x] Validation sur HEAD `9191e59050350ef9f37ba0cbc718bdbfeae4b240` : CI Unix run `44516876256` — formatage, Clippy et tests réussis ; CI Windows run `44516876206` — formatage, Clippy, tests, build Release x64 et upload de l'exécutable réussis.
+- [x] Balayage de la roadmap effectué : les domaines indépendants restent ouverts, mais la tranche ZIP64 est la suite la plus cohérente et la plus prioritaire après le contrôle des noms/en-têtes.
+- [ ] **Tâche mise en file d'attente et prochaine : compléter les fixtures ZIP64 par entrée.** Couvrir les combinaisons indépendantes de sentinelles pour tailles compressée/décompressée et offset, les valeurs 64 bits supérieures à `u32::MAX`, les offsets SFX + ZIP64 et les divergences entre champs étendus locaux/centraux. Vérifier les longueurs, l'ordre des valeurs et les bornes sans débordement ; rejeter de façon contrôlée les incohérences, sans extraction ni panique.
+- Critère d'acceptation : tests unitaires ciblés démontrant chaque combinaison valide et invalide, puis formatage, Clippy, tests Unix/Windows et build Release Windows verts sur le même HEAD.
+- Après cette tranche : balayage transversal à refaire, avec priorité secondaire aux dimensions raster extrêmes sur plusieurs codecs réellement activés, puis filtres/staging des rapports et packaging autonome.
+- Avancement global maintenu à **46 %** : la tranche actuelle renforce la couverture ZIP, sans fermer à elle seule un domaine complet.
