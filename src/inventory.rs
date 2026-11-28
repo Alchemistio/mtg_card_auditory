@@ -4102,7 +4102,7 @@ mod zip_central_directory_validation_tests {
         let mut bytes = single_entry_zip();
         let central_header = bytes
             .windows(4)
-            .position(|window| window == b"PK\\x01\\x02")
+            .position(|window| window == b"PK\x01\x02")
             .expect("central directory header");
         let name_len =
             u16::from_le_bytes([bytes[central_header + 28], bytes[central_header + 29]]) as usize;
@@ -4121,7 +4121,7 @@ mod zip_central_directory_validation_tests {
         let directory_size = u32::from_le_bytes(bytes[eocd + 12..eocd + 16].try_into().unwrap());
         bytes[eocd + 12..eocd + 16].copy_from_slice(&(directory_size + 12).to_le_bytes());
 
-        let mut prefixed = b"MZ\\x90\\0SFX-STUB\\0\\x01\\x02".to_vec();
+        let mut prefixed = b"MZ\x90\0SFX-STUB\0\x01\x02".to_vec();
         prefixed.extend_from_slice(&bytes);
         assert_eq!(
             zip_central_directory_entry_count(&mut Cursor::new(prefixed)),

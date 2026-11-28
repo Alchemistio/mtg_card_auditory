@@ -394,3 +394,9 @@ Conséquence de sécurité : ne pas se reposer sur `name_raw()` pour auditer str
 
 - Unix run `46128476136` et Windows run `46128476474` : échec limité à `cargo fmt --all -- --check`. Clippy/tests et build Release n'ont pas été exécutés.
 - Les logs des deux plateformes demandent les mêmes replis de lignes dans le helper de lecture ZIP64 et les nouvelles fixtures. Correctif rustfmt préparé ; aucun défaut de compilation ou de test n'a encore été établi.
+
+#### Résultat CI du commit `79519dd`
+
+- Unix run `46128578659` : formatage et Clippy réussis ; 118 tests réussis, un échec dans la nouvelle fixture SFX ZIP64.
+- Windows run `46128578644` : formatage et Clippy réussis ; 111 tests réussis, le même échec dans la fixture SFX ZIP64 ; build Release non exécuté.
+- Diagnostic : la signature centrale recherchée par la fixture et les octets du préfixe SFX contenaient des séquences d'échappement littérales doublées. Correction préparée pour utiliser les octets réels `PK\\x01\\x02` et un préfixe binaire SFX.
