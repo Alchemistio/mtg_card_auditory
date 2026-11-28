@@ -486,7 +486,14 @@ fn raster_metadata_from_file(file: &mut cap_std::fs::File, family: &str) -> Rast
             }
         }
     };
-    let (orientation, warning) = match decoder.orientation() {
+    if let Err(error) = decoder.set_limits(raster_preview_limits()) {
+        return RasterMetadata {
+            format,
+            warning: Some(format!("Image hors limites d'analyse : {}", error)),
+            ..RasterMetadata::default()
+        };
+    }
+    let (orientation, mut warning) = match decoder.orientation() {
         Ok(value) => (Some(format!("{value:?}")), None),
         Err(error) => (
             None,
@@ -494,6 +501,9 @@ fn raster_metadata_from_file(file: &mut cap_std::fs::File, family: &str) -> Rast
         ),
     };
     let (width, height) = decoder.dimensions();
+    if let Some(reason) = raster_dimensions_warning(width, height) {
+        warning = Some(reason.to_string());
+    }
     let color_type = decoder.color_type();
     RasterMetadata {
         format,
@@ -504,6 +514,18 @@ fn raster_metadata_from_file(file: &mut cap_std::fs::File, family: &str) -> Rast
         orientation,
         warning,
     }
+}
+
+const MAX_RASTER_PIXELS: u64 = 30_000_000;
+
+fn raster_dimensions_warning(width: u32, height: u32) -> Option<&'static str> {
+    if width == 0 || height == 0 {
+        return Some("Dimensions raster nulles ; aperçu désactivé.");
+    }
+    if u64::from(width).saturating_mul(u64::from(height)) > MAX_RASTER_PIXELS {
+        return Some("Dimensions raster supérieures à 30 Mpx ; aperçu désactivé.");
+    }
+    None
 }
 
 fn raster_preview_limits() -> image::Limits {
@@ -7420,6 +7442,24 @@ mod tests {
         assert_eq!(comparison.changed_assets.len(), 1);
         assert_eq!(comparison.unchanged_files, 1);
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn rejects_zero_and_excessive_raster_dimensions() {
+        assert_eq!(
+            raster_dimensions_warning(0, 10),
+            Some("Dimensions raster nulles ; aperçu désactivé.")
+        );
+        assert_eq!(
+            raster_dimensions_warning(10, 0),
+            Some("Dimensions raster nulles ; aperçu désactivé.")
+        );
+        assert_eq!(
+            raster_dimensions_warning(6_000, 6_000),
+            Some("Dimensions raster supérieures à 30 Mpx ; aperçu désactivé.")
+        );
+        assert_eq!(raster_dimensions_warning(6_000, 5_000), None);
+        assert_eq!(raster_dimensions_warning(u32::MAX, u32::MAX).is_some(), true);
     }
 
     #[test]
